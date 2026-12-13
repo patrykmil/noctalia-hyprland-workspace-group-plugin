@@ -1,0 +1,28 @@
+id          = "patrykmil/groups"
+name        = "Workspace Groups"
+version     = "1.0.0"
+plugin_api  = 54
+author      = "patrykmil"
+license     = "MIT"
+icon        = "layout-grid"
+description = "Two-dimensional workspaces: named groups whose local workspace numbers map to free system workspaces."
+tags        = ["hyprland", "workspaces", "bar"]
+
+# Bar widget. Replaces the built-in `workspaces` widget by setting
+# `type = "patrykmil/groups:workspace-groups"` on [widget.workspaces].
+[[widget]]
+id              = "workspace-groups"
+entry           = "widget.luau"
+hover_highlight = false
+
+# Group picker: opened by the widget's group button, or with
+# `noctalia msg panel-toggle patrykmil/groups:groups` (also bound to SUPER+G).
+[[panel]]
+id              = "groups"
+entry           = "panel.luau"
+width           = 420
+height          = "content"
+max_height      = 560
+placement       = "attached"
+position        = "auto"
+open_near_click = true
