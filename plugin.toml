@@ -15,6 +15,111 @@ id              = "workspace-groups"
 entry           = "widget.luau"
 hover_highlight = false
 
+  # Same keys as the built-in workspaces widget, so a look can be copied over.
+  # `scale` and `capsule_radius` are common bar-widget settings, not listed here.
+  [[widget.setting]]
+  key       = "style"
+  type      = "select"
+  label_key = "settings.style.label"
+  default   = "regular"
+  options   = [
+    { value = "regular", label_key = "settings.style.regular" },
+    { value = "minimal", label_key = "settings.style.minimal" },
+  ]
+
+  [[widget.setting]]
+  key       = "show_labels"
+  type      = "bool"
+  label_key = "settings.show_labels.label"
+  default   = true
+
+  [[widget.setting]]
+  key       = "label_source"
+  type      = "select"
+  label_key = "settings.label_source.label"
+  default   = "id"
+  options   = [
+    { value = "id", label_key = "settings.label_source.id" },
+    { value = "name", label_key = "settings.label_source.name" },
+  ]
+
+  [[widget.setting]]
+  key       = "max_label_chars"
+  type      = "int"
+  label_key = "settings.max_label_chars.label"
+  default   = 1
+  min       = 1
+  max       = 20
+
+  [[widget.setting]]
+  key       = "labels_only_when_occupied"
+  type      = "bool"
+  label_key = "settings.labels_only_when_occupied.label"
+  default   = false
+
+  [[widget.setting]]
+  key       = "hide_when_empty"
+  type      = "bool"
+  label_key = "settings.hide_when_empty.label"
+  default   = false
+
+  [[widget.setting]]
+  key       = "separator"
+  type      = "string"
+  label_key = "settings.separator.label"
+  default   = ""
+
+  [[widget.setting]]
+  key       = "separator_color"
+  type      = "color"
+  label_key = "settings.separator_color.label"
+  default   = "on_surface"
+
+  [[widget.setting]]
+  key       = "pill_scale"
+  type      = "double"
+  label_key = "settings.pill_scale.label"
+  default   = 1.0
+  min       = 0.1
+  max       = 1.0
+  step      = 0.05
+
+  [[widget.setting]]
+  key       = "active_pill_size"
+  type      = "double"
+  label_key = "settings.active_pill_size.label"
+  default   = 2.2
+  min       = 0.25
+  max       = 8.0
+  step      = 0.05
+
+  [[widget.setting]]
+  key       = "inactive_pill_size"
+  type      = "double"
+  label_key = "settings.inactive_pill_size.label"
+  default   = 1.0
+  min       = 0.25
+  max       = 8.0
+  step      = 0.05
+
+  [[widget.setting]]
+  key       = "focused_color"
+  type      = "color"
+  label_key = "settings.focused_color.label"
+  default   = "primary"
+
+  [[widget.setting]]
+  key       = "occupied_color"
+  type      = "color"
+  label_key = "settings.occupied_color.label"
+  default   = "secondary"
+
+  [[widget.setting]]
+  key       = "empty_color"
+  type      = "color"
+  label_key = "settings.empty_color.label"
+  default   = "surface_container"
+
 # Group picker: opened by the widget's group button, or with
 # `noctalia msg panel-toggle patrykmil/groups:groups` (also bound to SUPER+G).
 [[panel]]

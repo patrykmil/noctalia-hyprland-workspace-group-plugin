@@ -1,0 +1,20 @@
+{
+  "settings.style.label": "Style",
+  "settings.style.regular": "Regular",
+  "settings.style.minimal": "Minimal",
+  "settings.show_labels.label": "Show labels",
+  "settings.label_source.label": "Label source",
+  "settings.label_source.id": "Workspace id",
+  "settings.label_source.name": "Workspace name",
+  "settings.max_label_chars.label": "Max label characters",
+  "settings.labels_only_when_occupied.label": "Labels only when occupied",
+  "settings.hide_when_empty.label": "Hide when empty",
+  "settings.separator.label": "Separator",
+  "settings.separator_color.label": "Separator color",
+  "settings.pill_scale.label": "Pill scale",
+  "settings.active_pill_size.label": "Active pill size",
+  "settings.inactive_pill_size.label": "Inactive pill size",
+  "settings.focused_color.label": "Focused color",
+  "settings.occupied_color.label": "Occupied color",
+  "settings.empty_color.label": "Empty color"
+}

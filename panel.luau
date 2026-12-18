@@ -2,6 +2,7 @@
 -- Group picker: one row per group (roman numeral + icons of its open
 -- programs). Hovering the numeral turns it into a delete button.
 local config = require("./lib/config.luau")
+local hypr = require("./lib/hypr.luau")
 
 local cfg = config.load()
 local activeSystem = nil
@@ -15,14 +16,7 @@ local ROW = 44
 local INDEX_WIDTH = 56
 local MAX_ICONS = 8
 
-local function dispatch(systemId)
-  -- Lua-configured Hyprland: see the note in widget.luau.
-  noctalia.runAsync({
-    "hyprctl",
-    "eval",
-    "hl.dispatch(hl.dsp.focus({ workspace = " .. tostring(systemId) .. " }))",
-  })
-end
+local dispatch = hypr.dispatch
 
 local function focusWindow(address)
   -- Put the cursor back after the focus: switching workspace warps it to the
@@ -50,10 +44,10 @@ local byAddress = {}
 
 -- Read every window once, sorted by workspace and then on-screen position.
 local function queryClients(done)
-  noctalia.runAsync({ "hyprctl", "-j", "clients" }, function(result)
-    if result.exitCode ~= 0 then return end
+  local started = noctalia.runAsync({ "hyprctl", "-j", "clients" }, function(result)
+    if result.exitCode ~= 0 then return done(nil) end
     local ok, clients = pcall(noctalia.json.decode, result.stdout)
-    if not ok or type(clients) ~= "table" then return end
+    if not ok or type(clients) ~= "table" then return done(nil) end
     local list = {}
     for _, client in ipairs(clients) do
       local workspace = client.workspace
@@ -79,10 +73,28 @@ local function queryClients(done)
     end)
     done(list)
   end)
+  if not started then done(nil) end
 end
 
+-- Re-read the focused workspace: the panel stays open while keybinds can move it.
+local function refreshActive()
+  noctalia.runAsync({ "hyprctl", "-j", "activeworkspace" }, function(result)
+    if result.exitCode ~= 0 then return end
+    local ok, workspace = pcall(noctalia.json.decode, result.stdout)
+    if ok and type(workspace) == "table" then
+      activeSystem = workspace.id
+      render()
+    end
+  end)
+end
+
+local refreshSerial = 0
 local function refreshPrograms()
+  refreshSerial = refreshSerial + 1
+  local serial = refreshSerial
   queryClients(function(list)
+    -- A slow, older query must not overwrite a newer answer.
+    if list == nil or serial ~= refreshSerial then return end
     programs, byAddress = {}, {}
     for _, program in ipairs(list) do
       byAddress[program.address] = program
@@ -98,28 +110,31 @@ local function refreshPrograms()
 end
 
 local function activate(base)
+  cfg = config.load()
   local group = config.byBase(cfg, base)
   if group == nil then return end
-  config.setActive(cfg, base)
+  if not config.setActive(cfg, base) then return end
   -- Stay put when the current system workspace already belongs to the group.
   if activeSystem == nil or config.localNumber(group, activeSystem) == nil then
-    if group.workspaces[1] ~= nil then
-      local target = config.system(group, group.workspaces[1])
-      activeSystem = target
-      dispatch(target)
-    end
+    -- Land on the group's lowest workspace in use; an empty group starts at 1.
+    local first = programs[group.base] and programs[group.base][1]
+    local target = config.system(group, first and config.localNumber(group, first.workspace) or 1)
+    activeSystem = target
+    dispatch(target)
   end
   -- The panel stays open: the clicked row just becomes the active one.
   render()
 end
 
 local function createGroup()
-  config.addGroup(cfg)
+  cfg = config.load()
+  if not config.addGroup(cfg) then return end
   render()
 end
 
 local function deleteGroup(base)
   -- The last group cannot be removed; leave its icons alone.
+  cfg = config.load()
   if not config.removeGroup(cfg, base) then return end
   programs[base] = nil
   hovered = nil
@@ -228,6 +243,7 @@ local function onMarkerDrop(address, base, localNumber, targetAddress)
   end
   moveWindowTo(dragged.address, workspace, function()
     queryClients(function(list)
+      if list == nil then return end
       local order = {}
       for _, program in ipairs(list) do
         if program.workspace == workspace then table.insert(order, program.address) end
@@ -300,9 +316,6 @@ end
 local function workspaceSegments(group, color, active)
   local list = programs[group.base] or {}
   local bySlot, highest = {}, 0
-  for _, number in ipairs(group.workspaces) do
-    if number > highest then highest = number end
-  end
   for _, program in ipairs(list) do
     local number = config.localNumber(group, program.workspace)
     if number ~= nil then
@@ -311,7 +324,8 @@ local function workspaceSegments(group, color, active)
       table.insert(bySlot[number], program)
     end
   end
-  local count = math.min(config.SLOTS, math.max(highest + 1, 1))
+  -- An empty group still offers workspace 1 and the free slot after it.
+  local count = math.min(config.SLOTS, math.max(highest + 1, 2))
   local children, shown, hidden = {}, 0, #list
   for number = 1, count do
     local segment = {}
@@ -438,12 +452,14 @@ end
 local refreshEvents = {
   openwindow = true, createwindow = true, closewindow = true, movewindow = true,
 }
+local activeEvents = { workspace = true, focusedmon = true }
 local subscription
 
 local function subscribe()
   if subscription ~= nil then return end
   subscription = noctalia.compositor.subscribe(nil, function(event)
     if event == "reset" or refreshEvents[event] then refreshPrograms() end
+    if event == "reset" or activeEvents[event] then refreshActive() end
   end)
 end
 
@@ -452,15 +468,7 @@ function onOpen()
   hovered = nil
   render()
   subscribe()
-  noctalia.runAsync({ "hyprctl", "-j", "activeworkspace" }, function(result)
-    if result.exitCode == 0 then
-      local ok, workspace = pcall(noctalia.json.decode, result.stdout)
-      if ok and type(workspace) == "table" then
-        activeSystem = workspace.id
-        render()
-      end
-    end
-  end)
+  refreshActive()
   refreshPrograms()
 end
 

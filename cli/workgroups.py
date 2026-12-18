@@ -3,8 +3,10 @@
 
 Reads and writes the same ~/.config/workgroups.json as the plugin. A group
 owns ten system workspaces starting at its ``base``, so local workspace N maps
-to base + N - 1 and keybinds never leave the active group. Groups have no
-custom name and are shown as roman numerals by position.
+to base + N - 1 and keybinds never leave the active group. A group lists a
+workspace only while it holds windows; every run brings the file up to date
+with the compositor. Groups have no custom name and are shown as roman
+numerals by position.
 """
 
 import json
@@ -142,12 +144,46 @@ def current_system():
         return None
 
 
+def occupied():
+    """System workspace id -> window count; None when hyprctl cannot answer."""
+    try:
+        result = subprocess.run(
+            ["hyprctl", "-j", "workspaces"], capture_output=True, text=True
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        return {item["id"]: item.get("windows") or 0 for item in json.loads(result.stdout)}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
 def owner(cfg, system_id):
     if system_id is not None:
         for group in cfg["groups"]:
             if local(group, system_id) is not None:
                 return group
     return active(cfg)
+
+
+def reconcile(cfg, counts):
+    """List exactly the workspaces that hold windows, as the plugin's widget
+    does (see lib/config.luau), so an emptied one leaves the file here too."""
+    changed = False
+    for group in cfg["groups"]:
+        numbers = []
+        for system_id, windows in counts.items():
+            number = local(group, system_id)
+            if number is not None and windows > 0:
+                numbers.append(number)
+        numbers.sort()
+        if numbers != group["workspaces"]:
+            group["workspaces"] = numbers
+            changed = True
+    if changed:
+        save(cfg)
 
 
 def eval_lua(code):
@@ -180,8 +216,9 @@ def focus(group, number=None):
         focus_workspace(system(group, number))
         return
     ids = [system(group, item) for item in slots(group)]
-    if ids and current_system() not in ids:
-        focus_workspace(ids[0])
+    # A group without windows still lands on its first workspace.
+    if current_system() not in ids:
+        focus_workspace(ids[0] if ids else system(group, 1))
 
 
 def cycle(group, delta):
@@ -222,7 +259,12 @@ def switch_group(cfg, wanted):
 def main():
     args = sys.argv[1:]
     command = args[0] if args else "list"
+    # Ask the compositor before reading the file, so nothing is overwritten
+    # between the read and the save that may follow.
+    counts = occupied()
     cfg = load()
+    if counts is not None:
+        reconcile(cfg, counts)
     system_id = current_system()
     group = owner(cfg, system_id)
 

@@ -3,6 +3,7 @@
 -- `workspaces` widget) plus a group button that opens the picker panel.
 -- Local pill numbers hide the system workspace mapping.
 local config = require("./lib/config.luau")
+local hypr = require("./lib/hypr.luau")
 
 local PANEL = "patrykmil/groups:groups"
 local cfg = config.load()
@@ -10,26 +11,18 @@ local occupancy = {} -- system workspace id -> window count
 local names = {} -- system workspace id -> workspace name
 local activeSystem = nil
 local hovered = nil -- system workspace id under the pointer
+local measured = false -- occupancy is a successful hyprctl answer, not the start value
 local querying = false
 local requery = false
 
 noctalia.setUpdateInterval(1000)
 
-local function dispatch(systemId)
-  -- This Hyprland is configured in Lua: plain `dispatch workspace N` is parsed
-  -- as Lua and fails, so go through the same hl.dsp dispatchers as the binds.
-  noctalia.runAsync({
-    "hyprctl",
-    "eval",
-    "hl.dispatch(hl.dsp.focus({ workspace = " .. tostring(systemId) .. " }))",
-  })
-end
+local dispatch = hypr.dispatch
 
--- Configured slots plus any slot in the buffer that is active or has windows,
--- so a workspace moved in from outside the list stays visible.
+-- The slots in the buffer that hold windows, plus the active one: an emptied
+-- workspace drops out with its last window.
 local function visible(group)
   local slots = {}
-  for _, number in ipairs(group.workspaces) do slots[number] = true end
   for systemId, windows in pairs(occupancy) do
     local number = config.localNumber(group, systemId)
     if number ~= nil and (windows > 0 or systemId == activeSystem) then slots[number] = true end
@@ -53,12 +46,28 @@ local function signature(value)
   return table.concat(parts, "|")
 end
 
+-- The saved lists follow the compositor (see config.reconcile): a slot stays
+-- registered while it holds windows, so an emptied one leaves the file, and
+-- the CLI's focus-next, on its own. Only a successful query's answer counts,
+-- and it is saved over a fresh read: the panel and the CLI write this file too.
+local function syncRegistry(fresh)
+  if measured and config.reconcile(fresh, occupancy) then cfg = fresh end
+end
+
+-- Cut a workspace name on a character boundary: `sub` counts bytes.
+local function truncate(text, limit)
+  local length = utf8.len(text)
+  if length == nil or length <= limit then return text end
+  return text:sub(1, utf8.offset(text, limit + 1) - 1)
+end
+
 local function render()
   local group = config.owner(cfg, activeSystem)
   local vertical = barWidget.isVertical()
   local container = vertical and ui.column or ui.row
   -- Read the whole table once: per-key getSetting calls warn for every key the
-  -- user did not set, once per render.
+  -- user did not set, once per render. plugin.toml declares these settings for
+  -- the settings editor; `noctalia plugins lint` cannot see a whole-table read.
   local options = noctalia.getSetting("widget.workspace-groups")
   if type(options) ~= "table" then options = {} end
   local function setting(key, fallback)
@@ -122,8 +131,7 @@ local function render()
       first = false
       local label = tostring(number)
       if labelSource == "name" and names[systemId] ~= nil then
-        label = names[systemId]
-        if #label > maxChars then label = label:sub(1, maxChars) end
+        label = truncate(names[systemId], maxChars)
       end
       local showLabel = showLabels and (not labelsOnlyOccupied or occupied or focused)
       local isHovered = hovered == systemId
@@ -207,6 +215,8 @@ local function query()
           occupancy[workspace.id] = workspace.windows or 0
           names[workspace.id] = workspace.name
         end
+        measured = true
+        syncRegistry(config.load())
       end
     end
     finish()
@@ -223,13 +233,13 @@ end
 -- Hyprland events flip the active pill right away instead of waiting for the
 -- next tick. "reset" means the event stream dropped; drop state and re-query.
 local relevant = {
-  activeworkspace = true, workspace = true, focusedmon = true,
+  workspace = true, focusedmon = true,
   createwindow = true, closewindow = true, movewindow = true, openwindow = true,
   moveworkspace = true, destroyworkspace = true,
 }
 local subscription = noctalia.compositor.subscribe(nil, function(event)
   if event == "reset" then
-    activeSystem, occupancy, names = nil, {}, {}
+    activeSystem, occupancy, names, measured = nil, {}, {}, false
     query()
   elseif relevant[event] then
     query()
@@ -240,6 +250,8 @@ function update()
   -- The CLI and the panel write the same file; a 1s read picks up both.
   local fresh = config.load()
   if signature(fresh) ~= signature(cfg) then
+    -- A slot added by hand goes right back out unless a window sits on it.
+    syncRegistry(fresh)
     cfg = fresh
     render()
   end

@@ -1,8 +1,10 @@
 --!nonstrict
 -- Persistent group map, shared with the `workgroups` CLI at the same path.
 -- A group owns a ten-workspace buffer: system = base + local - 1. Local
--- numbers are what the user sees; they can be sparse (1, 2, 7). Groups have
--- no custom name: they are shown as roman numerals by position.
+-- numbers are what the user sees; they can be sparse (1, 2, 7). A group
+-- lists a workspace only while it holds windows: the widget and the CLI call
+-- M.reconcile with the compositor's answer, so an emptied one is dropped.
+-- Groups have no custom name: they are shown as roman numerals by position.
 local M = {}
 
 M.SLOTS = 10
@@ -76,6 +78,10 @@ local function normalize(raw)
     if type(group) == "table" then
       local legacy = type(group.base) ~= "number"
       local base = legacy and ((index - 1) * M.SLOTS + 1) or math.floor(group.base)
+      -- Buffers are ten-slot blocks starting at 1: snap hand-edited bases onto
+      -- the grid, or two groups could end up owning the same workspace.
+      if base < 1 then base = 1 end
+      base = math.floor((base - 1) / M.SLOTS) * M.SLOTS + 1
       while bases[base] do base = base + M.SLOTS end
       bases[base] = true
       if type(group.name) == "string" then nameToBase[group.name] = base end
@@ -84,6 +90,7 @@ local function normalize(raw)
         for _, value in ipairs(group.workspaces) do
           local number = tonumber(value)
           if number ~= nil then
+            number = math.floor(number)
             if legacy then number = number - base + 1 end
             if number >= 1 and number <= M.SLOTS and not seen[number] then
               seen[number] = true
@@ -114,8 +121,44 @@ function M.load()
   return normalize(raw)
 end
 
+-- Write next to the file and rename: a crash mid-write must not leave the
+-- shared group file empty (the widget reads it every second).
 function M.save(cfg)
-  return noctalia.writeFile(M.PATH, noctalia.json.encode(cfg))
+  local temporary = M.PATH .. ".plugin.tmp"
+  if not noctalia.writeFile(temporary, noctalia.json.encode(cfg)) then return false end
+  return noctalia.renameFile(temporary, M.PATH)
+end
+
+local function sameList(a, b)
+  if #a ~= #b then return false end
+  for index, value in ipairs(b) do
+    if a[index] ~= value then return false end
+  end
+  return true
+end
+
+-- Make every group list exactly the slots that hold windows, so an emptied
+-- workspace leaves its group again. `occupied` is the compositor's answer to
+-- `hyprctl -j workspaces`: system workspace id -> window count. Returns true
+-- when the file is up to date; a failed save rolls the lists back.
+function M.reconcile(cfg, occupied)
+  local before, changed = {}, false
+  for index, group in ipairs(cfg.groups) do
+    before[index] = group.workspaces
+    local list = {}
+    for systemId, windows in pairs(occupied) do
+      local number = M.localNumber(group, systemId)
+      if number ~= nil and (windows or 0) > 0 then table.insert(list, number) end
+    end
+    table.sort(list)
+    if not sameList(group.workspaces, list) then
+      group.workspaces = list
+      changed = true
+    end
+  end
+  if not changed or M.save(cfg) then return true end
+  for index, group in ipairs(cfg.groups) do group.workspaces = before[index] end
+  return false
 end
 
 function M.nextBase(cfg)
@@ -129,31 +172,16 @@ end
 function M.addGroup(cfg)
   local base = M.nextBase(cfg)
   table.insert(cfg.groups, { base = base, workspaces = { 1 } })
-  cfg.active = base
-  M.save(cfg)
-  return true
-end
-
-function M.addWorkspace(cfg, base)
-  local group = M.byBase(cfg, base) or M.active(cfg)
-  if #group.workspaces >= M.SLOTS then return false end
-  local used = {}
-  for _, number in ipairs(group.workspaces) do used[number] = true end
-  for number = 1, M.SLOTS do
-    if not used[number] then
-      table.insert(group.workspaces, number)
-      M.save(cfg)
-      return true
+  table.sort(cfg.groups, function(a, b) return a.base < b.base end)
+  if not M.save(cfg) then
+    for index, group in ipairs(cfg.groups) do
+      if group.base == base then
+        table.remove(cfg.groups, index)
+        break
+      end
     end
+    return false
   end
-  return false
-end
-
-function M.removeWorkspace(cfg, base, number)
-  local group = M.byBase(cfg, base) or M.active(cfg)
-  if #group.workspaces == 0 then return false end
-  table.remove(group.workspaces, number or #group.workspaces)
-  M.save(cfg)
   return true
 end
 
@@ -161,9 +189,14 @@ function M.removeGroup(cfg, base)
   if #cfg.groups < 2 then return false end
   for index, group in ipairs(cfg.groups) do
     if group.base == base then
+      local active = cfg.active
       table.remove(cfg.groups, index)
       if cfg.active == base then cfg.active = cfg.groups[1].base end
-      M.save(cfg)
+      if not M.save(cfg) then
+        table.insert(cfg.groups, index, group)
+        cfg.active = active
+        return false
+      end
       return true
     end
   end
@@ -172,8 +205,12 @@ end
 
 function M.setActive(cfg, base)
   if M.byBase(cfg, base) == nil then return false end
+  local active = cfg.active
   cfg.active = base
-  M.save(cfg)
+  if not M.save(cfg) then
+    cfg.active = active
+    return false
+  end
   return true
 end
 

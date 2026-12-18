@@ -7,6 +7,11 @@ Groups have no custom name - they are shown as roman numerals by position
 `1, 2, 7` is really system workspaces `11, 12, 17`. A group can hold at most ten
 workspaces.
 
+A workspace belongs to its group only while it holds windows: the first window
+on a slot adds it, and the last window leaving drops it again from the bar, the
+picker and `focus-next`. The empty workspace you are on stays on the bar until
+you leave it, and an empty group starts at workspace 1.
+
 The bar widget replaces the built-in `workspaces` widget in `noctalia.toml` and
 keeps its look (it reads the `[widget.workspace-groups]` settings):
 
